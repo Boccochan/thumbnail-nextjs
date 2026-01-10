@@ -1,8 +1,6 @@
 'use client'
 
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react'
-import * as Comlink from 'comlink'
-import type { FileProcessingWorkerApi } from '@/workers/file-processing.worker'
 import type {
   FileId,
   ProcessableFile,
@@ -10,7 +8,23 @@ import type {
   FileProcessingState,
   FileProcessingContextValue,
 } from '@/types/file-processing'
-import type { WorkerMessage } from '@/workers/file-processing.worker'
+
+/**
+ * Worker → メインスレッドへのメッセージ
+ */
+interface WorkerMessage {
+  type: 'file-started' | 'file-completed' | 'file-error'
+  fileId: FileId
+  fileName: string
+  result?: {
+    name: string
+    type: string
+    lastModified: number
+    size: number
+    data: ArrayBuffer
+  }
+  error?: string
+}
 
 // Context作成
 const FileProcessingContext = createContext<FileProcessingContextValue | null>(null)
@@ -30,7 +44,6 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
   const [states, setStates] = useState<Map<FileId, FileProcessingState>>(new Map())
   const [isWorkerSupported, setIsWorkerSupported] = useState(true)
   
-  const workerRef = useRef<Comlink.Remote<FileProcessingWorkerApi> | null>(null)
   const workerInstanceRef = useRef<Worker | null>(null)
 
   // Worker初期化
@@ -47,15 +60,9 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
 
     try {
       // Workerインスタンスを作成
-      const workerInstance = new Worker(
-        new URL('../../workers/file-processing.worker.ts', import.meta.url),
-        { type: 'module' }
-      )
+      // Next.jsでは、publicディレクトリのファイルを直接参照できる
+      const workerInstance = new Worker('/file-processing.worker.js', { type: 'classic' })
       workerInstanceRef.current = workerInstance
-
-      // ComlinkでWorkerをラップ
-      const workerProxy = Comlink.wrap<FileProcessingWorkerApi>(workerInstance)
-      workerRef.current = workerProxy
 
       // postMessageイベントリスナー
       const handleMessage = (event: MessageEvent<WorkerMessage>) => {
@@ -77,6 +84,15 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
 
           case 'file-completed': {
             if (message.result) {
+              // ArrayBufferからFileオブジェクトを再構築
+              const fileData = message.result
+              const blob = new Blob([fileData.data], { type: fileData.type })
+              const processedFile = new File(
+                [blob],
+                fileData.name,
+                { type: fileData.type, lastModified: fileData.lastModified }
+              ) as ProcessedFile
+              
               setStates((prev) => {
                 const updated = new Map(prev)
                 const existing = updated.get(message.fileId)
@@ -84,7 +100,7 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
                   updated.set(message.fileId, {
                     ...existing,
                     status: 'completed',
-                    result: message.result as ProcessedFile,
+                    result: processedFile,
                   })
                 }
                 return updated
@@ -124,7 +140,6 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
         workerInstance.removeEventListener('message', handleMessage)
         workerInstance.terminate()
         workerInstanceRef.current = null
-        workerRef.current = null
       }
     } catch (error) {
       console.error('Failed to initialize worker:', error)
@@ -141,7 +156,7 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
         throw new Error('Web Worker is not supported on this device')
       }
 
-      if (!workerRef.current || files.length === 0) {
+      if (!workerInstanceRef.current || files.length === 0) {
         return []
       }
 
@@ -163,9 +178,13 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
           return updated
         })
 
-        // Workerで処理開始
+        // Workerで処理開始（postMessageを使用）
         try {
-          await workerRef.current!.processFile(fileId, file)
+          workerInstanceRef.current!.postMessage({
+            type: 'processFile',
+            fileId,
+            file,
+          })
         } catch (error) {
           // エラーはWorker側で通知されるので、ここではログのみ
           console.error(`Failed to process file ${fileId}:`, error)
