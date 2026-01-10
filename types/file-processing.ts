@@ -34,6 +34,7 @@ export interface FileProcessingState<TResult extends File = ProcessedFile> {
   fileName: string
   status: FileProcessingStatus
   result?: TResult
+  thumbnail?: string // サムネイル画像のBlob URL
   error?: string
   progress?: number // 0-100（オプション）
 }

@@ -12,6 +12,7 @@ export function useFileStatus<TResult extends File = ProcessedFile>(
   state: FileProcessingState<TResult> | null
   status: 'idle' | 'processing' | 'completed' | 'error'
   result: TResult | null
+  thumbnail: string | null
   error: string | null
   isProcessing: boolean
   isCompleted: boolean
@@ -34,6 +35,7 @@ export function useFileStatus<TResult extends File = ProcessedFile>(
         state: null,
         status: 'idle' as const,
         result: null,
+        thumbnail: null,
         error: null,
         isProcessing: false,
         isCompleted: false,
@@ -45,6 +47,7 @@ export function useFileStatus<TResult extends File = ProcessedFile>(
       state,
       status: state.status,
       result: (state.result as TResult) || null,
+      thumbnail: state.thumbnail || null,
       error: state.error || null,
       isProcessing: state.status === 'processing',
       isCompleted: state.status === 'completed',

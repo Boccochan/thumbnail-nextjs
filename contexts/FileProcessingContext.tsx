@@ -1,6 +1,8 @@
 'use client'
 
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react'
+import * as Comlink from 'comlink'
+import type { FileProcessingWorkerApi } from '@/workers/file-processing.worker'
 import type {
   FileId,
   ProcessableFile,
@@ -8,23 +10,7 @@ import type {
   FileProcessingState,
   FileProcessingContextValue,
 } from '@/types/file-processing'
-
-/**
- * Worker → メインスレッドへのメッセージ
- */
-interface WorkerMessage {
-  type: 'file-started' | 'file-completed' | 'file-error'
-  fileId: FileId
-  fileName: string
-  result?: {
-    name: string
-    type: string
-    lastModified: number
-    size: number
-    data: ArrayBuffer
-  }
-  error?: string
-}
+import type { WorkerMessage } from '@/workers/file-processing.worker'
 
 // Context作成
 const FileProcessingContext = createContext<FileProcessingContextValue | null>(null)
@@ -44,6 +30,7 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
   const [states, setStates] = useState<Map<FileId, FileProcessingState>>(new Map())
   const [isWorkerSupported, setIsWorkerSupported] = useState(true)
   
+  const workerRef = useRef<Comlink.Remote<FileProcessingWorkerApi> | null>(null)
   const workerInstanceRef = useRef<Worker | null>(null)
 
   // Worker初期化
@@ -58,74 +45,96 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
       return
     }
 
-    try {
-      // Workerインスタンスを作成
-      // Next.jsでは、publicディレクトリのファイルを直接参照できる
-      const workerInstance = new Worker('/file-processing.worker.js', { type: 'classic' })
-      workerInstanceRef.current = workerInstance
+    // postMessageイベントリスナー（Comlink経由でもpostMessageが送られる）
+    const handleMessage = (event: MessageEvent<WorkerMessage>) => {
+      const message = event.data
 
-      // postMessageイベントリスナー
-      const handleMessage = (event: MessageEvent<WorkerMessage>) => {
-        const message = event.data
-
-        switch (message.type) {
-          case 'file-started': {
-            setStates((prev) => {
-              const updated = new Map(prev)
-              updated.set(message.fileId, {
-                id: message.fileId,
-                fileName: message.fileName,
-                status: 'processing',
-              })
-              return updated
+      switch (message.type) {
+        case 'file-started': {
+          setStates((prev) => {
+            const updated = new Map(prev)
+            updated.set(message.fileId, {
+              id: message.fileId,
+              fileName: message.fileName,
+              status: 'processing',
             })
-            break
-          }
+            return updated
+          })
+          break
+        }
 
-          case 'file-completed': {
-            if (message.result) {
-              // ArrayBufferからFileオブジェクトを再構築
-              const fileData = message.result
-              const blob = new Blob([fileData.data], { type: fileData.type })
-              const processedFile = new File(
-                [blob],
-                fileData.name,
-                { type: fileData.type, lastModified: fileData.lastModified }
-              ) as ProcessedFile
-              
-              setStates((prev) => {
-                const updated = new Map(prev)
-                const existing = updated.get(message.fileId)
-                if (existing) {
-                  updated.set(message.fileId, {
-                    ...existing,
-                    status: 'completed',
-                    result: processedFile,
-                  })
-                }
-                return updated
-              })
+        case 'file-completed': {
+          if (message.result) {
+            // ArrayBufferからFileオブジェクトを再構築
+            const fileData = message.result
+            const blob = new Blob([fileData.data], { type: fileData.type })
+            const processedFile = new File(
+              [blob],
+              fileData.name,
+              { type: fileData.type, lastModified: fileData.lastModified }
+            ) as ProcessedFile
+            
+            // サムネイルのArrayBufferからBlob URLを生成
+            let thumbnailUrl: string | undefined
+            if (message.thumbnail) {
+              const thumbnailBlob = new Blob([message.thumbnail], { type: 'image/jpeg' })
+              thumbnailUrl = URL.createObjectURL(thumbnailBlob)
             }
-            break
-          }
-
-          case 'file-error': {
+            
             setStates((prev) => {
               const updated = new Map(prev)
               const existing = updated.get(message.fileId)
               if (existing) {
+                // 既存のサムネイルURLがあれば解放
+                if (existing.thumbnail) {
+                  URL.revokeObjectURL(existing.thumbnail)
+                }
+                
                 updated.set(message.fileId, {
                   ...existing,
-                  status: 'error',
-                  error: message.error,
+                  status: 'completed',
+                  result: processedFile,
+                  thumbnail: thumbnailUrl,
                 })
               }
               return updated
             })
-            break
           }
+          break
+        }
+
+        case 'file-error': {
+          setStates((prev) => {
+            const updated = new Map(prev)
+            const existing = updated.get(message.fileId)
+            if (existing) {
+              updated.set(message.fileId, {
+                ...existing,
+                status: 'error',
+                error: message.error,
+              })
+            }
+            return updated
+          })
+          break
         }
       }
+    }
+
+    try {
+      // Next.js 14では、import.meta.urlを使った方法でWorkerファイルを読み込む
+      // 記事のパターンに従って、@/エイリアスを使用
+      // 参考: https://park.is/blog_posts/20250417_nextjs_comlink_examples/
+      // contexts/FileProcessingContext.tsx から workers/file-processing.worker.ts への相対パス
+      const workerInstance = new Worker(
+        new URL('../workers/file-processing.worker.ts', import.meta.url),
+        { type: 'module' }
+      )
+      workerInstanceRef.current = workerInstance
+
+      // ComlinkでWorkerをラップ
+      const workerProxy = Comlink.wrap<FileProcessingWorkerApi>(workerInstance)
+      workerRef.current = workerProxy
 
       workerInstance.addEventListener('message', handleMessage)
 
@@ -140,6 +149,17 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
         workerInstance.removeEventListener('message', handleMessage)
         workerInstance.terminate()
         workerInstanceRef.current = null
+        workerRef.current = null
+        
+        // 全てのサムネイルURLを解放
+        setStates((prev) => {
+          prev.forEach((state) => {
+            if (state.thumbnail) {
+              URL.revokeObjectURL(state.thumbnail)
+            }
+          })
+          return new Map()
+        })
       }
     } catch (error) {
       console.error('Failed to initialize worker:', error)
@@ -156,7 +176,7 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
         throw new Error('Web Worker is not supported on this device')
       }
 
-      if (!workerInstanceRef.current || files.length === 0) {
+      if (!workerRef.current || files.length === 0) {
         return []
       }
 
@@ -178,13 +198,48 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
           return updated
         })
 
-        // Workerで処理開始（postMessageを使用）
+        // Workerで処理開始（Comlinkを使用）
         try {
-          workerInstanceRef.current!.postMessage({
-            type: 'processFile',
-            fileId,
-            file,
-          })
+          const result = await workerRef.current!.processFile(fileId, file)
+          
+          // 結果を処理（postMessageで通知済みだが、確実に状態を更新）
+          if (result) {
+            // ArrayBufferからFileオブジェクトを再構築（postMessageでも受け取るが、念のため）
+            const fileArrayBuffer = await result.file.arrayBuffer()
+            const fileData = {
+              name: result.file.name,
+              type: result.file.type,
+              lastModified: result.file.lastModified,
+              size: result.file.size,
+              data: fileArrayBuffer,
+            }
+            
+            // サムネイルのArrayBufferからBlob URLを生成
+            let thumbnailUrl: string | undefined
+            if (result.thumbnail) {
+              const thumbnailBlob = new Blob([result.thumbnail], { type: 'image/jpeg' })
+              thumbnailUrl = URL.createObjectURL(thumbnailBlob)
+            }
+            
+            setStates((prev) => {
+              const updated = new Map(prev)
+              const existing = updated.get(fileId)
+              if (existing) {
+                // 既存のサムネイルURLがあれば解放
+                if (existing.thumbnail) {
+                  URL.revokeObjectURL(existing.thumbnail)
+                }
+                
+                updated.set(fileId, {
+                  ...existing,
+                  status: 'completed',
+                  result: result.file as ProcessedFile,
+                  thumbnail: thumbnailUrl,
+                })
+              }
+              return updated
+            })
+          }
         } catch (error) {
           // エラーはWorker側で通知されるので、ここではログのみ
           console.error(`Failed to process file ${fileId}:`, error)
@@ -217,8 +272,14 @@ export function FileProcessingProvider({ children }: { children: React.ReactNode
    * 状態をクリア
    */
   const clear = useCallback(() => {
+    // 全てのサムネイルURLを解放してからクリア
+    states.forEach((state) => {
+      if (state.thumbnail) {
+        URL.revokeObjectURL(state.thumbnail)
+      }
+    })
     setStates(new Map())
-  }, [])
+  }, [states])
 
   const value: FileProcessingContextValue = {
     processFiles,

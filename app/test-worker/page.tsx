@@ -11,12 +11,18 @@ import type { FileId, ProcessableFile } from '@/types/file-processing'
  * ファイルカードコンポーネント（IDで状態を取得）
  */
 function FileCard({ fileId, originalFile }: { fileId: FileId; originalFile?: File }) {
-  const { state, status, result, error, isProcessing, isCompleted, hasError } = useFileStatus(fileId)
+  const { state, status, result, thumbnail, error, isProcessing, isCompleted, hasError } = useFileStatus(fileId)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
 
   // プレビューURLの生成とクリーンアップ
   useEffect(() => {
-    // 処理完了後のresultがある場合はそれを使用、ない場合は元のFileオブジェクトを使用
+    // サムネイルが利用可能な場合はそれを使用、なければ元のFileオブジェクトから生成
+    if (thumbnail) {
+      setPreviewUrl(thumbnail)
+      return
+    }
+    
+    // サムネイルがない場合は元のFileオブジェクトからプレビューを生成
     const fileToPreview = result || originalFile
     
     if (fileToPreview) {
@@ -28,7 +34,7 @@ function FileCard({ fileId, originalFile }: { fileId: FileId; originalFile?: Fil
     } else {
       setPreviewUrl(null)
     }
-  }, [result, originalFile])
+  }, [thumbnail, result, originalFile])
 
   if (!state) {
     return (
@@ -87,7 +93,7 @@ function FileCard({ fileId, originalFile }: { fileId: FileId; originalFile?: Fil
           </div>
         )}
         
-        {previewUrl && isImage && (
+        {previewUrl && (isImage || (isPdf && thumbnail)) && (
           <img
             src={previewUrl}
             alt={state.fileName}
@@ -100,7 +106,7 @@ function FileCard({ fileId, originalFile }: { fileId: FileId; originalFile?: Fil
           />
         )}
 
-        {previewUrl && isPdf && (
+        {previewUrl && isPdf && !thumbnail && (
           <div style={{ padding: '20px', textAlign: 'center' }}>
             <div style={{ fontSize: '64px', marginBottom: '10px' }}>📄</div>
             <div style={{ color: '#666', marginBottom: '10px' }}>PDFファイル</div>
