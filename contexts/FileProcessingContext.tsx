@@ -390,6 +390,26 @@ const processImageFileToThumbnail = async (
   worker: Comlink.Remote<FileProcessingWorkerApi>,
   workerResultsRef: React.MutableRefObject<Map<FileId, { fileData: any; thumbnail: ArrayBuffer }>>
 ): Promise<FileResult> => {
+  // 画像ファイルもlocalStorageに追加（PDFと同様）
+  if (hash) {
+    const crashedInfo = {
+      timestamp: Date.now(),
+      hash,
+      fileName: file.name,
+    }
+    await sendLog('log', `[processImageFileToThumbnail] クラッシュ情報を追加: ${file.name}`, {
+      hash: hash.substring(0, 16) + '...',
+      timestamp: crashedInfo.timestamp,
+    })
+    addCrashedFile(crashedInfo)
+    // 追加後のlocalStorageを確認
+    const afterAdd = getCrashedFiles()
+    await sendLog('log', `[processImageFileToThumbnail] 追加後のlocalStorage: ${afterAdd.length}件`, {
+      count: afterAdd.length,
+      files: afterAdd.map(f => ({ hash: f.hash.substring(0, 8) + '...', fileName: f.fileName })),
+    })
+  }
+
   try {
     await sendLog('log', `[processImageFileToThumbnail] Worker処理開始: ${file.name}`, {
       fileSize: file.size,
@@ -422,6 +442,18 @@ const processImageFileToThumbnail = async (
     // 結果を削除（メモリリーク防止）
     workerResultsRef.current.delete(fileId)
     
+    if (hash) {
+      await sendLog('log', `[processImageFileToThumbnail] クラッシュ情報を削除（成功）: ${file.name}`, {
+        hash: hash.substring(0, 16) + '...',
+      })
+      removeCrashedFile(hash)
+      // 削除後のlocalStorageを確認
+      const afterRemove = getCrashedFiles()
+      await sendLog('log', `[processImageFileToThumbnail] 削除後のlocalStorage: ${afterRemove.length}件`, {
+        count: afterRemove.length,
+      })
+    }
+    
     // Fileオブジェクトを再構築
     const fileBlob = new Blob([result.fileData.data], { type: result.fileData.type })
     const processedFile = new File(
@@ -443,6 +475,17 @@ const processImageFileToThumbnail = async (
       thumbnail: thumbnailUrl,
     }
   } catch (error) {
+    if (hash) {
+      await sendLog('log', `[processImageFileToThumbnail] エラー発生 - クラッシュ情報は削除しない（次回スキップ用）: ${file.name}`, {
+        hash: hash.substring(0, 16) + '...',
+      })
+      // エラー時は削除しない（次回スキップするため）
+      const current = getCrashedFiles()
+      await sendLog('log', `[processImageFileToThumbnail] エラー後のlocalStorage（保持）: ${current.length}件`, {
+        count: current.length,
+      })
+    }
+
     await sendLog('error', `[processImageFileToThumbnail] エラー発生: ${file.name}`, {
       message: error instanceof Error ? error.message : String(error),
       stack: error instanceof Error ? error.stack : undefined,
