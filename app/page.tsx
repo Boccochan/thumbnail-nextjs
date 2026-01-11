@@ -2,86 +2,74 @@
 
 import { useState, useCallback, useEffect } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { generateThumbnail } from '@/utils/thumbnail'
+import { useFileProcessingContext } from '@/contexts/FileProcessingContext'
+import type { FileResult } from '@/contexts/FileProcessingContext'
 
-interface FileItem {
-  id: string
-  file: File
-  thumbnail: string | null
-  status: 'processing' | 'completed' | 'error'
+/**
+ * サムネイル画像コンポーネント（エラーハンドリング付き）
+ */
+const ThumbnailImage = ({ src, alt }: { src: string; alt: string }) => {
+  const [hasError, setHasError] = useState(false)
+
+  useEffect(() => {
+    setHasError(false)
+  }, [src])
+
+  if (hasError) {
+    return <div className="error">プレビューを表示できませんでした</div>
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className="thumbnail"
+      onError={() => {
+        console.error('Image load error:', src)
+        setHasError(true)
+      }}
+    />
+  )
 }
 
 export default function Home() {
-  const [files, setFiles] = useState<FileItem[]>([])
+  const { processFiles, getFileResults, isProcessing, isWorkerSupported } = useFileProcessingContext()
+  const [fileResults, setFileResults] = useState<FileResult[]>([])
+
+  // 処理結果を取得
+  useEffect(() => {
+    const results = getFileResults()
+    setFileResults(results)
+  }, [getFileResults])
 
   // コンポーネントのアンマウント時にblob URLを解放
   useEffect(() => {
     return () => {
-      files.forEach((fileItem) => {
-        if (fileItem.thumbnail) {
-          URL.revokeObjectURL(fileItem.thumbnail)
+      fileResults.forEach((result) => {
+        if (result.thumbnail) {
+          URL.revokeObjectURL(result.thumbnail)
         }
       })
     }
-  }, [files])
+  }, [fileResults])
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    const newFiles: FileItem[] = acceptedFiles.map((file) => ({
-      id: `${Date.now()}-${Math.random()}`,
-      file,
-      thumbnail: null,
-      status: 'processing' as const,
-    }))
+    if (acceptedFiles.length === 0) return
 
-    setFiles((prev) => [...prev, ...newFiles])
-
-    // 低スペックデバイス対応: 同時処理数を制限（メモリ使用量を抑制）
-    // 最大3ファイルまで同時処理（RAM 2-3GBのデバイスを考慮）
-    const MAX_CONCURRENT_PROCESSING = 3
-    const processQueue: FileItem[] = [...newFiles]
-    let activeCount = 0
-
-    const processNext = async () => {
-      if (activeCount >= MAX_CONCURRENT_PROCESSING || processQueue.length === 0) {
-        return
+    try {
+      if (!isWorkerSupported) {
+        throw new Error('Web Worker is not supported on this device')
       }
 
-      const fileItem = processQueue.shift()
-      if (!fileItem) {
-        return
-      }
-
-      activeCount++
-      try {
-        const thumbnail = await generateThumbnail(fileItem.file)
-        setFiles((prev) =>
-          prev.map((item) =>
-            item.id === fileItem.id
-              ? { ...item, thumbnail, status: 'completed' as const }
-              : item
-          )
-        )
-      } catch (error) {
-        console.error('サムネイル生成エラー:', error)
-        setFiles((prev) =>
-          prev.map((item) =>
-            item.id === fileItem.id
-              ? { ...item, status: 'error' as const }
-              : item
-          )
-        )
-      } finally {
-        activeCount--
-        // 次のファイルを処理
-        processNext()
-      }
+      // processFilesを呼び出す（結果配列が返される）
+      const results = await processFiles(acceptedFiles)
+      
+      // 結果を更新
+      setFileResults((prev) => [...prev, ...results])
+    } catch (error) {
+      console.error('ファイル処理エラー:', error)
     }
-
-    // 初期処理を開始（最大3つまで同時実行）
-    for (let i = 0; i < Math.min(MAX_CONCURRENT_PROCESSING, newFiles.length); i++) {
-      processNext()
-    }
-  }, [])
+  }, [processFiles, isWorkerSupported])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -90,25 +78,37 @@ export default function Home() {
       'image/jpeg': ['.jpg', '.jpeg'],
       'application/pdf': ['.pdf'],
     },
-    maxSize: 20 * 1024 * 1024, // 20MB
+    maxSize: 21 * 1024 * 1024, // 20MB
     maxFiles: 10,
     multiple: true,
   })
 
   // ファイル削除時にblob URLを解放
-  const removeFile = useCallback((id: string) => {
-    setFiles((prev) => {
-      const fileToRemove = prev.find((item) => item.id === id)
-      if (fileToRemove?.thumbnail) {
-        URL.revokeObjectURL(fileToRemove.thumbnail)
-      }
-      return prev.filter((item) => item.id !== id)
+  const removeFile = useCallback((fileId: string) => {
+    setFileResults((prev) => {
+      const updated = prev.filter((result) => {
+        if (result.fileId === fileId) {
+          if (result.thumbnail) {
+            URL.revokeObjectURL(result.thumbnail)
+          }
+          return false
+        }
+        return true
+      })
+      return updated
     })
   }, [])
 
   return (
     <div className="container">
       <h1>ファイルアップロード</h1>
+
+      {/* スピナーオーバーレイ */}
+      {isProcessing && (
+        <div className="spinner-overlay">
+          <div className="spinner" />
+        </div>
+      )}
 
       <div {...getRootProps()} className="dropzone">
         <input {...getInputProps()} />
@@ -121,31 +121,30 @@ export default function Home() {
       </div>
 
       <div className="files-list">
-        {files.map((fileItem) => (
-          <div key={fileItem.id} className="file-card">
+        {fileResults.map((result) => (
+          <div key={result.fileId} className="file-card">
             <div className="file-header">
-              <span className="file-name">{fileItem.file.name}</span>
+              <span className="file-name">{result.fileName}</span>
               <button
                 type="button"
                 className="remove-button"
-                onClick={() => removeFile(fileItem.id)}
+                onClick={() => removeFile(result.fileId)}
               >
                 ×
               </button>
             </div>
             <div className="thumbnail-container">
-              {fileItem.status === 'processing' && (
-                <div className="processing">作成中...</div>
+              {!result.thumbnail && !result.error && (
+                <div className="processing">読み込み中...</div>
               )}
-              {fileItem.status === 'completed' && fileItem.thumbnail && (
-                <img
-                  src={fileItem.thumbnail}
-                  alt={fileItem.file.name}
-                  className="thumbnail"
+              {result.thumbnail && (
+                <ThumbnailImage
+                  src={result.thumbnail}
+                  alt={result.fileName}
                 />
               )}
-              {fileItem.status === 'error' && (
-                <div className="error">エラーが発生しました</div>
+              {result.error && (
+                <div className="error">{result.error}</div>
               )}
             </div>
           </div>
@@ -157,6 +156,34 @@ export default function Home() {
           max-width: 100%;
           padding: 20px;
           margin: 0 auto;
+          position: relative;
+        }
+
+        .spinner-overlay {
+          position: fixed;
+          top: 0;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          background-color: rgba(0, 0, 0, 0.5);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          z-index: 9999;
+        }
+
+        .spinner {
+          width: 50px;
+          height: 50px;
+          border: 4px solid #f3f3f3;
+          border-top: 4px solid #0070f3;
+          border-radius: 50%;
+          animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
         }
 
         h1 {
@@ -275,4 +302,3 @@ export default function Home() {
     </div>
   )
 }
-
