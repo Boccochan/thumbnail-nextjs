@@ -33,7 +33,7 @@ const ThumbnailImage = ({ src, alt }: { src: string; alt: string }) => {
 }
 
 export default function Home() {
-  const { processFiles, getFileResults, isProcessing, isWorkerSupported } = useFileProcessingContext()
+  const { processFiles, getFileResults, removeFile: removeFileFromContext, isProcessing, isWorkerSupported } = useFileProcessingContext()
   const [fileResults, setFileResults] = useState<FileResult[]>([])
 
   // 処理結果を取得
@@ -83,21 +83,12 @@ export default function Home() {
     multiple: true,
   })
 
-  // ファイル削除時にblob URLを解放
+  // ファイル削除（Context内の配列からも削除）
   const removeFile = useCallback((fileId: string) => {
-    setFileResults((prev) => {
-      const updated = prev.filter((result) => {
-        if (result.fileId === fileId) {
-          if (result.thumbnail) {
-            URL.revokeObjectURL(result.thumbnail)
-          }
-          return false
-        }
-        return true
-      })
-      return updated
-    })
-  }, [])
+    removeFileFromContext(fileId)
+    // ローカル状態も更新（useEffectで自動更新されるが、即座に反映させるため）
+    setFileResults((prev) => prev.filter((result) => result.fileId !== fileId))
+  }, [removeFileFromContext])
 
   return (
     <div className="container">

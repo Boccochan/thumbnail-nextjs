@@ -65,7 +65,9 @@ export function endPerformanceMeasure(name: string): PerformanceMetrics | null {
   metric.endTime = performance.now()
   metric.duration = metric.endTime - metric.startTime
   metric.memoryAfter = getMemoryUsage()
-  metric.memoryPeak = metric.memoryAfter - (metric.memoryBefore || 0)
+  metric.memoryPeak = metric.memoryAfter !== undefined && metric.memoryBefore !== undefined
+    ? metric.memoryAfter - metric.memoryBefore
+    : undefined
 
   // 結果をログ出力
   console.log(`[Performance] ${name}:`, {

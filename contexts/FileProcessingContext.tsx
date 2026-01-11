@@ -36,6 +36,7 @@ export interface FileResult {
 export interface FileProcessingContextValue {
   processFiles: (files: ProcessableFile[]) => Promise<FileResult[]>
   getFileResults: () => FileResult[]
+  removeFile: (fileId: FileId) => void
   clear: () => void
   isWorkerSupported: boolean
   isProcessing: boolean
@@ -487,29 +488,35 @@ const processSingleFile = async (
 }
 
 /**
- * 全ファイルを処理（エラーハンドリング改善）
+ * 全ファイルを処理（順次実行で安全に処理）
  */
 const processAllFiles = async (
   filesToProcess: Array<{ file: ProcessableFile; fileId: FileId; hash: string }>,
   worker: Comlink.Remote<FileProcessingWorkerApi>,
   workerResultsRef: React.MutableRefObject<Map<FileId, { fileData: any; thumbnail: ArrayBuffer }>>
 ): Promise<FileResult[]> => {
-  const processPromises = filesToProcess.map(({ file, fileId, hash }) =>
-    processSingleFile(file, fileId, hash, worker, workerResultsRef).catch(async (error) => {
+  const results: FileResult[] = []
+  
+  // 順次実行（メモリ使用量とリソース競合を回避）
+  for (const { file, fileId, hash } of filesToProcess) {
+    try {
+      const result = await processSingleFile(file, fileId, hash, worker, workerResultsRef)
+      results.push(result)
+    } catch (error) {
       // 個別のエラーをキャッチしてFileResultとして返す
       await sendLog('error', `Error processing file ${fileId}`, {
         message: error instanceof Error ? error.message : String(error),
       })
-      return {
+      results.push({
         fileId,
         file,
         fileName: file.name,
         error: error instanceof Error ? error.message : 'サムネイルの生成ができませんでした',
-      } as FileResult
-    })
-  )
+      })
+    }
+  }
   
-  return Promise.all(processPromises)
+  return results
 }
 
 // ============================================================================
@@ -634,6 +641,24 @@ export const FileProcessingProvider = ({ children }: { children: React.ReactNode
   }, [fileResults])
 
   /**
+   * ファイルを削除
+   */
+  const removeFile = useCallback((fileId: FileId) => {
+    setFileResults((prev) => {
+      const updated = prev.filter((result) => {
+        if (result.fileId === fileId) {
+          if (result.thumbnail) {
+            URL.revokeObjectURL(result.thumbnail)
+          }
+          return false
+        }
+        return true
+      })
+      return updated
+    })
+  }, [])
+
+  /**
    * 状態をクリア
    */
   const clear = useCallback(() => {
@@ -648,6 +673,7 @@ export const FileProcessingProvider = ({ children }: { children: React.ReactNode
   const value: FileProcessingContextValue = {
     processFiles,
     getFileResults,
+    removeFile,
     clear,
     isWorkerSupported,
     isProcessing,
