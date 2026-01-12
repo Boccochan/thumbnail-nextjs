@@ -140,11 +140,11 @@ console.log(performance.memory)
 
 ## パフォーマンス測定ツール
 
-`utils/performance-monitor.ts`にパフォーマンス測定ユーティリティを追加しました。
+`utils/performanceMonitor.ts`にパフォーマンス測定ユーティリティを追加しました。
 
 使用例:
 ```typescript
-import { startPerformanceMeasure, endPerformanceMeasure } from '@/utils/performance-monitor'
+import { startPerformanceMeasure, endPerformanceMeasure } from '@/utils/performanceMonitor'
 
 startPerformanceMeasure('thumbnail-generation')
 const thumbnail = await generateThumbnail(file)

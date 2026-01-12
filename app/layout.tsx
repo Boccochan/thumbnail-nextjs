@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import './globals.css'
-import { FileProcessingProvider } from '@/contexts/FileProcessingContext'
-import { GlobalErrorHandler } from './error-handler'
+import { GlobalErrorHandler } from './errorHandler'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 
 export const metadata: Metadata = {
@@ -25,9 +24,7 @@ export default function RootLayout({
               </div>
             }
           >
-            <FileProcessingProvider>
-              {children}
-            </FileProcessingProvider>
+            {children}
           </ErrorBoundary>
         </GlobalErrorHandler>
       </body>

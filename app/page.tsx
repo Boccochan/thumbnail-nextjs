@@ -1,78 +1,121 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { useFileProcessingContext } from '@/contexts/FileProcessingContext'
-import type { FileResult } from '@/contexts/FileProcessingContext'
+import { useThumbnail, type ThumbnailResult } from '@/hooks/useThumbnail'
+import { generateFileHash } from '@/utils/fileHash'
 
 /**
- * サムネイル画像コンポーネント（エラーハンドリング付き）
+ * サムネイル結果の表示用型
  */
-const ThumbnailImage = ({ src, alt }: { src: string; alt: string }) => {
-  const [hasError, setHasError] = useState(false)
-
-  useEffect(() => {
-    setHasError(false)
-  }, [src])
-
-  if (hasError) {
-    return <div className="error">プレビューを表示できませんでした</div>
-  }
-
-  return (
-    <img
-      src={src}
-      alt={alt}
-      className="thumbnail"
-      onError={() => {
-        console.error('Image load error:', src)
-        setHasError(true)
-      }}
-    />
-  )
+interface ThumbnailDisplayResult {
+  id: string
+  file: File
+  fileName: string
+  thumbnailUrl: string | null
+  error: string | null
 }
 
 export default function Home() {
-  const { processFiles, getFileResults, removeFile: removeFileFromContext, isProcessing, isWorkerSupported } = useFileProcessingContext()
-  const [fileResults, setFileResults] = useState<FileResult[]>([])
+  const { createThumbnails, isProcessing, isReady } = useThumbnail()
+  const [thumbnails, setThumbnails] = useState<ThumbnailDisplayResult[]>([])
+  const thumbnailsRef = useRef(thumbnails)
 
-  // 処理結果を取得
+  // thumbnailsの最新値をrefに保持
   useEffect(() => {
-    const results = getFileResults()
-    setFileResults(results)
-  }, [getFileResults])
+    thumbnailsRef.current = thumbnails
+  }, [thumbnails])
 
-  // コンポーネントのアンマウント時にblob URLを解放
+  // コンポーネントアンマウント時にObjectURLをクリーンアップ
   useEffect(() => {
     return () => {
-      fileResults.forEach((result) => {
-        if (result.thumbnail) {
-          URL.revokeObjectURL(result.thumbnail)
+      thumbnailsRef.current.forEach((result) => {
+        if (result.thumbnailUrl) {
+          URL.revokeObjectURL(result.thumbnailUrl)
         }
       })
     }
-  }, [fileResults])
+  }, [])
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
     if (acceptedFiles.length === 0) return
 
     try {
-      if (!isWorkerSupported) {
-        throw new Error('Web Worker is not supported on this device')
-      }
+      // hash付きFile配列を生成
+      const filesWithHash = await Promise.all(
+        acceptedFiles.map(async (file) => {
+          const hash = await generateFileHash(file)
+          return Object.assign(file, { hash })
+        })
+      )
 
-      // processFilesを呼び出す（結果配列が返される）
-      const results = await processFiles(acceptedFiles)
-      
-      // 結果を更新
-      setFileResults((prev) => [...prev, ...results])
+      // サムネイル生成
+      const results: ThumbnailResult[] = await createThumbnails(filesWithHash)
+
+      // 結果をThumbnailDisplayResult形式に変換して追加
+      const newResults: ThumbnailDisplayResult[] = results.map((result) => {
+        if (result.success) {
+          // 成功時: thumbnail FileからURLを生成
+          const thumbnailUrl = result.file.thumbnail
+            ? URL.createObjectURL(result.file.thumbnail)
+            : null
+
+          return {
+            id: result.file.hash,
+            file: result.file,
+            fileName: result.file.name,
+            thumbnailUrl,
+            error: null,
+          }
+        } else {
+          // エラー時: エラーメッセージを表示
+          return {
+            id: result.file.hash,
+            file: result.file,
+            fileName: result.file.name,
+            thumbnailUrl: null,
+            error: result.error,
+          }
+        }
+      })
+
+      setThumbnails((prev) => [...prev, ...newResults])
     } catch (error) {
       console.error('ファイル処理エラー:', error)
+      
+      // 予期しないエラー時も結果に含める
+      const errorResults: ThumbnailDisplayResult[] = acceptedFiles.map((file) => ({
+        id: `${Date.now()}-${Math.random()}`,
+        file,
+        fileName: file.name,
+        thumbnailUrl: null,
+        error: error instanceof Error ? error.message : 'サムネイルの生成に失敗しました',
+      }))
+      
+      setThumbnails((prev) => [...prev, ...errorResults])
     }
-  }, [processFiles, isWorkerSupported])
+  }, [createThumbnails])
+
+  // ファイル削除
+  const removeThumbnail = useCallback((id: string) => {
+    setThumbnails((prev) => {
+      const updated = prev.filter((result) => {
+        if (result.id === id) {
+          // URLを解放
+          if (result.thumbnailUrl) {
+            URL.revokeObjectURL(result.thumbnailUrl)
+          }
+          return false
+        }
+        return true
+      })
+      return updated
+    })
+  }, [])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
+    disabled: !isReady,
     accept: {
       'image/png': ['.png'],
       'image/jpeg': ['.jpg', '.jpeg'],
@@ -82,13 +125,6 @@ export default function Home() {
     maxFiles: 10,
     multiple: true,
   })
-
-  // ファイル削除（Context内の配列からも削除）
-  const removeFile = useCallback((fileId: string) => {
-    removeFileFromContext(fileId)
-    // ローカル状態も更新（useEffectで自動更新されるが、即座に反映させるため）
-    setFileResults((prev) => prev.filter((result) => result.fileId !== fileId))
-  }, [removeFileFromContext])
 
   return (
     <div className="container">
@@ -101,9 +137,9 @@ export default function Home() {
         </div>
       )}
 
-      <div {...getRootProps()} className="dropzone">
+      <div {...getRootProps()} className={`dropzone ${!isReady ? 'disabled' : ''}`}>
         <input {...getInputProps()} />
-        <button type="button" className="upload-button">
+        <button type="button" className="upload-button" disabled={!isReady}>
           {isDragActive ? 'ファイルをドロップ' : 'ファイルを選択'}
         </button>
         <p className="hint">
@@ -112,26 +148,29 @@ export default function Home() {
       </div>
 
       <div className="files-list">
-        {fileResults.map((result) => (
-          <div key={result.fileId} className="file-card">
+        {thumbnails.map((result) => (
+          <div key={result.id} className="file-card">
             <div className="file-header">
               <span className="file-name">{result.fileName}</span>
               <button
                 type="button"
                 className="remove-button"
-                onClick={() => removeFile(result.fileId)}
+                onClick={() => removeThumbnail(result.id)}
               >
                 ×
               </button>
             </div>
             <div className="thumbnail-container">
-              {!result.thumbnail && !result.error && (
+              {!result.thumbnailUrl && !result.error && (
                 <div className="processing">読み込み中...</div>
               )}
-              {result.thumbnail && (
-                <ThumbnailImage
-                  src={result.thumbnail}
-                  alt={result.fileName}
+              {result.thumbnailUrl && (
+                <img
+                  src={result.thumbnailUrl}
+                  className="thumbnail"
+                  onError={() => {
+                    console.error('Image load error:')
+                  }}
                 />
               )}
               {result.error && (
@@ -193,8 +232,13 @@ export default function Home() {
           transition: border-color 0.3s;
         }
 
-        .dropzone:hover {
+        .dropzone:hover:not(.disabled) {
           border-color: #0070f3;
+        }
+
+        .dropzone.disabled {
+          cursor: not-allowed;
+          opacity: 0.6;
         }
 
         .upload-button {
@@ -208,8 +252,13 @@ export default function Home() {
           font-weight: 500;
         }
 
-        .upload-button:hover {
+        .upload-button:hover:not(:disabled) {
           background-color: #0051cc;
+        }
+
+        .upload-button:disabled {
+          background-color: #ccc;
+          cursor: not-allowed;
         }
 
         .hint {
@@ -230,6 +279,7 @@ export default function Home() {
           padding: 16px;
           background: white;
           box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+          box-sizing: border-box;  // パディングとボーダーを幅に含める
         }
 
         .file-header {
@@ -265,19 +315,24 @@ export default function Home() {
 
         .thumbnail-container {
           width: 100%;
+          max-width: 400px;  // 最大幅を400pxに制限
           min-height: 200px;
           display: flex;
           align-items: center;
           justify-content: center;
           background: #f5f5f5;
           border-radius: 4px;
+          box-sizing: border-box;  // パディングとボーダーを幅に含める
+          margin: 0 auto;  // 中央揃え
         }
 
         .thumbnail {
-          max-width: 100%;
-          max-height: 400px;
-          object-fit: contain;
+          max-width: 100%;  // 親要素（.thumbnail-container）の幅を超えないように
+          width: 100%;      // 親要素の幅に合わせる
+          height: auto;     // 高さは自動調整（アスペクト比を維持）
+          object-fit: contain;  // アスペクト比を維持してコンテナ内に収める
           border-radius: 4px;
+          display: block;   // インライン要素の余白を防ぐ
         }
 
         .processing {

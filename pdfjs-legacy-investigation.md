@@ -55,7 +55,7 @@ node_modules/pdfjs-dist/legacy/build/
    ```
 
 ### 5. 実装の変更
-- `utils/load-pdfjs.ts`: `pdfjs-dist/legacy/build/pdf.mjs` をインポート
+- `utils/loadPdfjs.ts`: `pdfjs-dist/legacy/build/pdf.mjs` をインポート
 - `utils/thumbnail.ts`: 動的インポート（`loadPdfJs()`）を使用
 - `types/pdfjs.d.ts`: `.mjs` ファイルの型定義を追加
 - `public/pdf.worker.legacy.min.mjs`: legacy Workerファイルをコピー

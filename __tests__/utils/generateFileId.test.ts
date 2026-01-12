@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { generateFileId } from '@/contexts/FileProcessingContext'
+import { generateFileId } from '@/utils/fileId'
 
 describe('generateFileId', () => {
   it('一意のIDを生成する', () => {

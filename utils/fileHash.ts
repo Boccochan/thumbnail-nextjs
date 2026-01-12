@@ -1,4 +1,5 @@
 import SparkMD5 from 'spark-md5'
+import { ERROR_MESSAGES, NUMERIC_CONSTANTS } from '@/hooks/useThumbnail/common'
 
 /**
  * ファイルのMD5ハッシュを生成
@@ -6,7 +7,7 @@ import SparkMD5 from 'spark-md5'
 export const generateFileHash = async (file: File): Promise<string> => {
   return new Promise((resolve, reject) => {
     const blobSlice = File.prototype.slice || (File.prototype as any).webkitSlice || (File.prototype as any).mozSlice
-    const chunkSize = 2097152 // 2MB chunks
+    const chunkSize = NUMERIC_CONSTANTS.FILE_HASH_CHUNK_SIZE
     const chunks = Math.ceil(file.size / chunkSize)
     let currentChunk = 0
     const spark = new SparkMD5.ArrayBuffer()
@@ -14,11 +15,11 @@ export const generateFileHash = async (file: File): Promise<string> => {
 
     fileReader.onload = function (e: ProgressEvent<FileReader>) {
       if (!e.target?.result) {
-        reject(new Error('Failed to read file chunk'))
+        reject(new Error(ERROR_MESSAGES.FAILED_TO_READ_FILE_CHUNK))
         return
       }
 
-      spark.append(e.target.result as ArrayBuffer)
+      spark.append(e.target.result as globalThis.ArrayBuffer)
       currentChunk++
 
       if (currentChunk < chunks) {
@@ -30,7 +31,7 @@ export const generateFileHash = async (file: File): Promise<string> => {
     }
 
     fileReader.onerror = function () {
-      reject(new Error('FileReader error'))
+      reject(new Error(ERROR_MESSAGES.FILE_READER_ERROR))
     }
 
     const loadNext = () => {
