@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { useThumbnail, type ThumbnailResult } from '@/hooks/useThumbnail'
 import { generateFileHash } from '@/utils/fileHash'
+import { removeCrashedFile } from '@/hooks/useThumbnail/crashTracker'
 
 /**
  * サムネイル結果の表示用型
@@ -113,6 +114,54 @@ export default function Home() {
     })
   }, [])
 
+  // エラー時にクラッシュ情報を削除してサムネイルを再生成
+  const retryThumbnail = useCallback(async (result: ThumbnailDisplayResult) => {
+    if (!result.error) return
+
+    // クラッシュ情報を削除
+    removeCrashedFile(result.id)
+
+    // サムネイルを再生成
+    try {
+      const fileWithHash = Object.assign(result.file, { hash: result.id })
+      const results: ThumbnailResult[] = await createThumbnails([fileWithHash])
+      
+      if (results.length > 0 && results[0].success) {
+        // 成功時: サムネイルを更新
+        const thumbnailUrl = results[0].file.thumbnail
+          ? URL.createObjectURL(results[0].file.thumbnail)
+          : null
+
+        setThumbnails((prev) =>
+          prev.map((item) =>
+            item.id === result.id
+              ? {
+                  ...item,
+                  thumbnailUrl,
+                  error: null,
+                }
+              : item
+          )
+        )
+      } else if (results.length > 0 && !results[0].success) {
+        // 再生成も失敗した場合
+        const errorResult = results[0]
+        setThumbnails((prev) =>
+          prev.map((item) =>
+            item.id === result.id
+              ? {
+                  ...item,
+                  error: errorResult.error,
+                }
+              : item
+          )
+        )
+      }
+    } catch (error) {
+      console.error('サムネイル再生成エラー:', error)
+    }
+  }, [createThumbnails])
+
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     disabled: !isReady,
@@ -149,13 +198,20 @@ export default function Home() {
 
       <div className="files-list">
         {thumbnails.map((result) => (
-          <div key={result.id} className="file-card">
+          <div 
+            key={result.id} 
+            className={`file-card ${result.error ? 'error-card' : ''}`}
+            onClick={result.error ? () => retryThumbnail(result) : undefined}
+          >
             <div className="file-header">
               <span className="file-name">{result.fileName}</span>
               <button
                 type="button"
                 className="remove-button"
-                onClick={() => removeThumbnail(result.id)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  removeThumbnail(result.id)
+                }}
               >
                 ×
               </button>
@@ -174,7 +230,10 @@ export default function Home() {
                 />
               )}
               {result.error && (
-                <div className="error">{result.error}</div>
+                <div className="error">
+                  {result.error}
+                  <div className="error-hint">タップして再試行</div>
+                </div>
               )}
             </div>
           </div>
@@ -282,6 +341,15 @@ export default function Home() {
           box-sizing: border-box;  // パディングとボーダーを幅に含める
         }
 
+        .file-card.error-card {
+          cursor: pointer;
+          transition: background-color 0.2s;
+        }
+
+        .file-card.error-card:hover {
+          background-color: #f9f9f9;
+        }
+
         .file-header {
           display: flex;
           justify-content: space-between;
@@ -343,6 +411,13 @@ export default function Home() {
         .error {
           color: #f00;
           font-size: 14px;
+          text-align: center;
+        }
+
+        .error-hint {
+          margin-top: 8px;
+          font-size: 12px;
+          color: #666;
         }
       `}</style>
     </div>

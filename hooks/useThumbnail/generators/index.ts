@@ -45,21 +45,21 @@ const generateSingleThumbnail = async (
       throw new Error(ERROR_MESSAGES.UNSUPPORTED_FILE_TYPE)
     }
 
+    await trackProcessingSuccess(file.hash, file.name)
+
     return { success: true, file: result }
   } catch (error) {
     const errorMessage = normalizeErrorMessage(error, ERROR_MESSAGES.THUMBNAIL_GENERATION_FAILED)
     // エラー時はクラッシュ情報を保持（次回 hasCrashedFile でスキップ）
+    // あえて保持することで次回実行時に無駄にサムネイル化しないようにする。
+    // 苦肉の策ではある。低スペックなデバイスだと大きいファイルを画像化すると
+    // メモリ飛ぶ可能性があるためその対策として二回目移行は表示しない戦略。
+    // 一応ユーザーの意思でリセットできる関数は用意してある。
     return {
       success: false,
       file,
       error: errorMessage,
     }
-  } finally {
-    // システムがクラッシュした場合はfinallyまで来ないので
-    // 情報として残る。次回起動時は同じファイルはサムネイルの
-    // 対象からはずす。ユーザーの意思で再度サムネイル化できるように
-    // クラッシュ情報をリセットする関数は用意する。
-    await trackProcessingSuccess(file.hash, file.name)
   }
 }
 
