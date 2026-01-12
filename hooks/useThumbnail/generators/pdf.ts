@@ -69,11 +69,7 @@ async function convertPdfFirstPageToImageBlob(file: File): Promise<Blob> {
     )
   } catch (renderError) {
     if (renderError instanceof Error && renderError.message === ERROR_MESSAGES.PREVIEW_NOT_AVAILABLE) {
-      try {
-        renderTask.cancel()
-      } catch {
-        // キャンセルエラーは無視
-      }
+      renderTask.cancel()  
     }
     throw renderError
   }

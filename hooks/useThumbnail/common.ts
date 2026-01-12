@@ -58,14 +58,6 @@ export const FILE_TYPES = {
 export const THUMBNAIL_TIMEOUT_MS = 3000
 
 /**
- * ハッシュ表示用の文字数
- */
-export const HASH_DISPLAY = {
-  SHORT_PREFIX: 8,
-  LONG_PREFIX: 16,
-} as const
-
-/**
  * 画像処理関連の定数
  */
 export const IMAGE_PROCESSING = {
@@ -81,7 +73,6 @@ export const IMAGE_PROCESSING = {
  */
 export const MIME_TYPES = {
   JPEG: 'image/jpeg',
-  JSON: 'application/json',
 } as const
 
 /**
@@ -122,37 +113,9 @@ export const isImageFile = (fileType: string): boolean => {
   return SUPPORTED_IMAGE_TYPES.includes(fileType as typeof SUPPORTED_IMAGE_TYPES[number])
 }
 
-/**
- * ログ設定
- */
-export const LOG_CONFIG = {
-  ENABLE_VERBOSE: process.env.NODE_ENV === 'development',
-} as const
-
 // ============================================================================
 // エラーハンドリング
 // ============================================================================
-
-/**
- * エラーオブジェクトから詳細情報を抽出
- */
-export const extractErrorInfo = (error: unknown): {
-  message: string
-  stack?: string
-  name: string
-} => {
-  if (error instanceof Error) {
-    return {
-      message: error.message,
-      stack: error.stack,
-      name: error.name,
-    }
-  }
-  return {
-    message: String(error),
-    name: typeof error,
-  }
-}
 
 /**
  * エラーメッセージを正規化
@@ -282,14 +245,4 @@ export const cleanupComlinkWorker = (
         workerInstance.terminate()
     }
 }
-
-/**
- * ObjectURLを安全に解放
- */
-export const cleanupObjectURL = (url: string | null): void => {
-  if (url) {
-    URL.revokeObjectURL(url)
-  }
-}
-
 

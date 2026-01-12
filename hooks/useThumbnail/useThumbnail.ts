@@ -10,7 +10,6 @@ import { cleanExpiredCrashedFiles } from './crashTracker'
 export interface UseThumbnailReturn {
   createThumbnails: (files: FileWithHash[]) => Promise<ThumbnailResult[]>
   isProcessing: boolean
-  isWorkerSupported: boolean
   isReady: boolean
 }
 
@@ -140,7 +139,6 @@ export const useThumbnail = (): UseThumbnailReturn => {
   return {
     createThumbnails,
     isProcessing,
-    isWorkerSupported,
     isReady,
   }
 }
